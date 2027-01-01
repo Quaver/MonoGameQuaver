@@ -165,6 +165,136 @@ namespace Microsoft.Xna.Framework.Graphics
         }
 
         /// <summary>
+        /// Submit four pre-transformed corners in batch space. The source region and
+        /// effects affect only UVs, so callers can reuse their culling geometry.
+        /// </summary>
+        public void DrawQuad(Texture2D texture, Vector2 topLeft, Vector2 topRight,
+            Vector2 bottomLeft, Vector2 bottomRight, Rectangle? sourceRectangle, Color color,
+            SpriteEffects effects = SpriteEffects.None, float layerDepth = 0)
+        {
+            CheckValid(texture);
+
+            var item = _batcher.CreateBatchItem();
+            item.Texture = texture;
+
+            SetSortKey(texture, layerDepth, item);
+
+            SetTexCoords(texture, sourceRectangle, effects);
+
+            item.Set(new Vector3(topLeft, layerDepth), new Vector3(topRight, layerDepth),
+                new Vector3(bottomLeft, layerDepth), new Vector3(bottomRight, layerDepth),
+                color, _texCoordTL, _texCoordBR);
+
+            FlushIfNeeded();
+        }
+
+        /// <summary>Submit four vertices ordered top-left, top-right, bottom-left, bottom-right.</summary>
+        public void Draw(Texture2D texture, Vector3[] positions, Color color, Vector2 texCoordTL, Vector2 texCoordBR,
+            float sortKey = 0)
+        {
+            ValidateQuad(positions, nameof(positions));
+            CheckValid(texture);
+
+            var item = _batcher.CreateBatchItem();
+            item.Texture = texture;
+
+            item.Set(positions[0], positions[1], positions[2], positions[3], color, texCoordTL, texCoordBR);
+            SetSortKey(texture, sortKey, item);
+            FlushIfNeeded();
+        }
+
+        /// <summary>Submit four vertices ordered top-left, top-right, bottom-left, bottom-right.</summary>
+        public void Draw(Texture2D texture, Vector3[] positions, Color[] colors, Vector2[] texCoords, float sortKey = 0)
+        {
+            ValidateQuad(positions, nameof(positions));
+            ValidateQuad(colors, nameof(colors));
+            ValidateQuad(texCoords, nameof(texCoords));
+            CheckValid(texture);
+
+            var item = _batcher.CreateBatchItem();
+            item.Texture = texture;
+
+            item.vertexTL.Position = positions[0];
+            item.vertexTL.Color = colors[0];
+            item.vertexTL.TextureCoordinate = texCoords[0];
+
+            item.vertexTR.Position = positions[1];
+            item.vertexTR.Color = colors[1];
+            item.vertexTR.TextureCoordinate = texCoords[1];
+
+            item.vertexBL.Position = positions[2];
+            item.vertexBL.Color = colors[2];
+            item.vertexBL.TextureCoordinate = texCoords[2];
+
+            item.vertexBR.Position = positions[3];
+            item.vertexBR.Color = colors[3];
+            item.vertexBR.TextureCoordinate = texCoords[3];
+
+            SetSortKey(texture, sortKey, item);
+
+            FlushIfNeeded();
+        }
+
+        private static void ValidateQuad(Array values, string name)
+        {
+            if (values == null)
+                throw new ArgumentNullException(name);
+            if (values.Length != 4)
+                throw new ArgumentException("Expected four corners.", name);
+        }
+
+        private void SetSortKey(Texture2D texture, float sortKey, SpriteBatchItem item)
+        {
+            // set SortKey based on SpriteSortMode.
+            switch (_sortMode)
+            {
+                // Comparison of Texture objects.
+                case SpriteSortMode.Texture:
+                    item.SortKey = texture.SortingKey;
+                    break;
+                // Comparison of Depth
+                case SpriteSortMode.FrontToBack:
+                    item.SortKey = sortKey;
+                    break;
+                // Comparison of Depth in reverse
+                case SpriteSortMode.BackToFront:
+                    item.SortKey = -sortKey;
+                    break;
+            }
+        }
+
+        private void SetTexCoords(Texture2D texture, Rectangle? sourceRectangle, SpriteEffects effects)
+        {
+            if (sourceRectangle.HasValue)
+            {
+                var srcRect = sourceRectangle.GetValueOrDefault();
+                _texCoordTL.X = srcRect.X * texture.TexelWidth;
+                _texCoordTL.Y = srcRect.Y * texture.TexelHeight;
+                _texCoordBR.X = (srcRect.X + srcRect.Width) * texture.TexelWidth;
+                _texCoordBR.Y = (srcRect.Y + srcRect.Height) * texture.TexelHeight;
+            }
+            else
+            {
+                _texCoordTL = Vector2.Zero;
+                _texCoordBR = Vector2.One;
+            }
+
+            if ((effects & SpriteEffects.FlipVertically) != 0)
+            {
+                var temp = _texCoordBR.Y;
+                _texCoordBR.Y = _texCoordTL.Y;
+                _texCoordTL.Y = temp;
+            }
+
+            if ((effects & SpriteEffects.FlipHorizontally) != 0)
+            {
+                var temp = _texCoordBR.X;
+                _texCoordBR.X = _texCoordTL.X;
+                _texCoordTL.X = temp;
+            }
+        }
+
+        /// <summary>
         /// Submit a sprite for drawing in the current batch.
         /// </summary>
         /// <param name="texture">A texture.</param>
@@ -191,57 +321,24 @@ namespace Microsoft.Xna.Framework.Graphics
             var item = _batcher.CreateBatchItem();
             item.Texture = texture;
 
-            // set SortKey based on SpriteSortMode.
-            switch ( _sortMode )
-            {
-                // Comparison of Texture objects.
-                case SpriteSortMode.Texture:
-                    item.SortKey = texture.SortingKey;
-                    break;
-                // Comparison of Depth
-                case SpriteSortMode.FrontToBack:
-                    item.SortKey = layerDepth;
-                    break;
-                // Comparison of Depth in reverse
-                case SpriteSortMode.BackToFront:
-                    item.SortKey = -layerDepth;
-                    break;
-            }
-                        
+            SetSortKey(texture, layerDepth, item);
+            SetTexCoords(texture, sourceRectangle, effects);
+
             origin = origin * scale;
-            
+
             float w, h;
             if (sourceRectangle.HasValue)
             {
                 var srcRect = sourceRectangle.GetValueOrDefault();
                 w = srcRect.Width * scale.X;
                 h = srcRect.Height * scale.Y;
-                _texCoordTL.X = srcRect.X * texture.TexelWidth;
-                _texCoordTL.Y = srcRect.Y * texture.TexelHeight;
-                _texCoordBR.X = (srcRect.X + srcRect.Width) * texture.TexelWidth;
-                _texCoordBR.Y = (srcRect.Y + srcRect.Height) * texture.TexelHeight;
             }
             else
             {
                 w = texture.Width * scale.X;
                 h = texture.Height * scale.Y;
-                _texCoordTL = Vector2.Zero;
-                _texCoordBR = Vector2.One;
             }
-            
-            if ((effects & SpriteEffects.FlipVertically) != 0)
-            {
-                var temp = _texCoordBR.Y;
-				_texCoordBR.Y = _texCoordTL.Y;
-				_texCoordTL.Y = temp;
-            }
-            if ((effects & SpriteEffects.FlipHorizontally) != 0)
-            {
-                var temp = _texCoordBR.X;
-				_texCoordBR.X = _texCoordTL.X;
-				_texCoordTL.X = temp;
-            }
-            
+
             if (rotation == 0f)
             {
                 item.Set(position.X - origin.X,
@@ -323,61 +420,27 @@ namespace Microsoft.Xna.Framework.Graphics
             var item = _batcher.CreateBatchItem();
             item.Texture = texture;
 
-            // set SortKey based on SpriteSortMode.
-            switch ( _sortMode )
-            {
-                // Comparison of Texture objects.
-                case SpriteSortMode.Texture:
-                    item.SortKey = texture.SortingKey;
-                    break;
-                // Comparison of Depth
-                case SpriteSortMode.FrontToBack:
-                    item.SortKey = layerDepth;
-                    break;
-                // Comparison of Depth in reverse
-                case SpriteSortMode.BackToFront:
-                    item.SortKey = -layerDepth;
-                    break;
-            }
+            SetSortKey(texture, layerDepth, item);
+            SetTexCoords(texture, sourceRectangle, effects);
 
             if (sourceRectangle.HasValue)
             {
                 var srcRect = sourceRectangle.GetValueOrDefault();
-                _texCoordTL.X = srcRect.X * texture.TexelWidth;
-                _texCoordTL.Y = srcRect.Y * texture.TexelHeight;
-                _texCoordBR.X = (srcRect.X + srcRect.Width) * texture.TexelWidth;
-                _texCoordBR.Y = (srcRect.Y + srcRect.Height) * texture.TexelHeight;
 
                 if(srcRect.Width != 0)
                     origin.X = origin.X * (float)destinationRectangle.Width / (float)srcRect.Width;
                 else
                     origin.X = origin.X * (float)destinationRectangle.Width * texture.TexelWidth;
                 if(srcRect.Height != 0)
-                    origin.Y = origin.Y * (float)destinationRectangle.Height / (float)srcRect.Height; 
+                    origin.Y = origin.Y * (float)destinationRectangle.Height / (float)srcRect.Height;
                 else
                     origin.Y = origin.Y * (float)destinationRectangle.Height * texture.TexelHeight;
             }
             else
             {
-                _texCoordTL = Vector2.Zero;
-                _texCoordBR = Vector2.One;
-                
                 origin.X = origin.X * (float)destinationRectangle.Width  * texture.TexelWidth;
                 origin.Y = origin.Y * (float)destinationRectangle.Height * texture.TexelHeight;
             }
-            
-			if ((effects & SpriteEffects.FlipVertically) != 0)
-            {
-                var temp = _texCoordBR.Y;
-				_texCoordBR.Y = _texCoordTL.Y;
-				_texCoordTL.Y = temp;
-			}
-			if ((effects & SpriteEffects.FlipHorizontally) != 0)
-            {
-                var temp = _texCoordBR.X;
-				_texCoordBR.X = _texCoordTL.X;
-				_texCoordTL.X = temp;
-			}
 
 		    if (rotation == 0f)
 		    {
